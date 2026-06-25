@@ -4,6 +4,7 @@
   "private": true,
   "description": "Static GitHub Pages version of the AI Career Journey Tracker.",
   "scripts": {
-    "serve": "npx http-server ."
+    "serve": "npx http-server .",
+    "test": "node scripts/test-encrypted-gate.js"
   }
 }

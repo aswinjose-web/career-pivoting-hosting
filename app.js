@@ -1,4 +1,6 @@
-﻿const STORAGE_KEY = "ai-career-journey-progress-static";
+const STORAGE_KEY = "ai-career-journey-progress-static";
+const UNLOCK_CACHE_KEY = "ai-career-journey-unlocked-content-static";
+const LOCK_BUTTON_LABEL = "Lock this browser";
 
 const emptyState = {
   activePhaseId: "phase-1",
@@ -10,8 +12,15 @@ const emptyState = {
 
 let state = structuredClone(emptyState);
 let saveTimer = null;
+let unlockedContent = null;
 
 const elements = {
+  app: document.querySelector("#app"),
+  unlockGate: document.querySelector("#unlockGate"),
+  unlockForm: document.querySelector("#unlockForm"),
+  unlockPassphrase: document.querySelector("#unlockPassphrase"),
+  unlockBtn: document.querySelector("#unlockBtn"),
+  unlockStatus: document.querySelector("#unlockStatus"),
   phaseNav: document.querySelector("#phaseNav"),
   currentPhaseLabel: document.querySelector("#currentPhaseLabel"),
   currentPhaseTitle: document.querySelector("#currentPhaseTitle"),
@@ -29,6 +38,7 @@ const elements = {
   saveStatus: document.querySelector("#saveStatus"),
   exportBtn: document.querySelector("#exportBtn"),
   importInput: document.querySelector("#importInput"),
+  lockBtn: document.querySelector("#lockBtn"),
   reloadBtn: document.querySelector("#reloadBtn"),
   guideOverlay: document.querySelector("#guideOverlay"),
   guideKicker: document.querySelector("#guideKicker"),
@@ -44,6 +54,177 @@ function clone(value) {
 function setStatus(message, isError = false) {
   elements.saveStatus.textContent = message;
   elements.saveStatus.classList.toggle("error", isError);
+}
+
+function setUnlockStatus(message, isError = false) {
+  elements.unlockStatus.textContent = message;
+  elements.unlockStatus.classList.toggle("error", isError);
+}
+
+function getEncryptedPayload() {
+  const payload = window.ENCRYPTED_JOURNEY_PAYLOAD;
+  if (!payload || payload.algorithm !== "AES-GCM" || payload.kdf !== "PBKDF2-SHA-256") {
+    throw new Error("Encrypted content payload is missing or invalid.");
+  }
+  return payload;
+}
+
+function decodeBase64(value) {
+  const binary = window.atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+function joinBytes(first, second) {
+  const joined = new Uint8Array(first.length + second.length);
+  joined.set(first);
+  joined.set(second, first.length);
+  return joined;
+}
+
+function validateUnlockedContent(content) {
+  if (!content || typeof content !== "object") {
+    throw new Error("Unlocked content was not a JSON object.");
+  }
+  if (!content.defaultProgress || !Array.isArray(content.defaultProgress.phases)) {
+    throw new Error("Unlocked content did not include journey progress data.");
+  }
+  if (!content.curriculumMaterials || typeof content.curriculumMaterials !== "object") {
+    throw new Error("Unlocked content did not include curriculum materials.");
+  }
+  if (!content.taskGuides || !content.projectGuides) {
+    throw new Error("Unlocked content did not include guide details.");
+  }
+  return content;
+}
+
+async function derivePayloadKey(passphrase, payload) {
+  const encoder = new TextEncoder();
+  const keyMaterial = await window.crypto.subtle.importKey(
+    "raw",
+    encoder.encode(passphrase),
+    "PBKDF2",
+    false,
+    ["deriveKey"]
+  );
+
+  return window.crypto.subtle.deriveKey(
+    {
+      name: "PBKDF2",
+      salt: decodeBase64(payload.salt),
+      iterations: payload.iterations,
+      hash: "SHA-256"
+    },
+    keyMaterial,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["decrypt"]
+  );
+}
+
+async function decryptUnlockedContent(passphrase) {
+  if (!window.crypto || !window.crypto.subtle) {
+    throw new Error("This browser does not support the Web Crypto API required to unlock this page.");
+  }
+
+  const payload = getEncryptedPayload();
+  const key = await derivePayloadKey(passphrase, payload);
+  const encryptedBytes = joinBytes(decodeBase64(payload.ciphertext), decodeBase64(payload.tag));
+  const decryptedBuffer = await window.crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: decodeBase64(payload.iv) },
+    key,
+    encryptedBytes
+  );
+  const plaintext = new TextDecoder().decode(decryptedBuffer);
+  return validateUnlockedContent(JSON.parse(plaintext));
+}
+
+function cacheUnlockedContent(content) {
+  const payload = getEncryptedPayload();
+  localStorage.setItem(
+    UNLOCK_CACHE_KEY,
+    JSON.stringify({
+      payloadId: payload.id,
+      unlockedAt: new Date().toISOString(),
+      content
+    })
+  );
+}
+
+function loadCachedUnlockedContent() {
+  const cached = localStorage.getItem(UNLOCK_CACHE_KEY);
+  if (!cached) {
+    return null;
+  }
+
+  const payload = getEncryptedPayload();
+  const parsed = JSON.parse(cached);
+  if (parsed.payloadId !== payload.id) {
+    localStorage.removeItem(UNLOCK_CACHE_KEY);
+    return null;
+  }
+
+  return validateUnlockedContent(parsed.content);
+}
+
+function showUnlockGate(message = "Encrypted static content is locked on this browser.", isError = false) {
+  elements.app.hidden = true;
+  elements.unlockGate.hidden = false;
+  setUnlockStatus(message, isError);
+  window.setTimeout(() => elements.unlockPassphrase.focus(), 0);
+}
+
+function startUnlockedApp(content) {
+  unlockedContent = content;
+  elements.lockBtn.textContent = LOCK_BUTTON_LABEL;
+  elements.unlockGate.hidden = true;
+  elements.app.hidden = false;
+  loadState();
+}
+
+function lockThisBrowser() {
+  localStorage.removeItem(UNLOCK_CACHE_KEY);
+  closeGuide();
+  showUnlockGate("This browser is locked. Enter the passphrase to open the tracker again.");
+}
+
+async function unlockWithPassphrase(passphrase) {
+  setUnlockStatus("Decrypting local static content...");
+  elements.unlockBtn.disabled = true;
+
+  try {
+    const content = await decryptUnlockedContent(passphrase);
+    cacheUnlockedContent(content);
+    elements.unlockPassphrase.value = "";
+    startUnlockedApp(content);
+  } catch (error) {
+    setUnlockStatus("That passphrase did not open this tracker. Try again.", true);
+  } finally {
+    elements.unlockBtn.disabled = false;
+  }
+}
+
+function initializeAccessGate() {
+  try {
+    const cachedContent = loadCachedUnlockedContent();
+    if (cachedContent) {
+      startUnlockedApp(cachedContent);
+      return;
+    }
+  } catch (error) {
+    localStorage.removeItem(UNLOCK_CACHE_KEY);
+  }
+
+  try {
+    getEncryptedPayload();
+    showUnlockGate();
+  } catch (error) {
+    showUnlockGate(error.message, true);
+    elements.unlockBtn.disabled = true;
+  }
 }
 
 function getActivePhase() {
@@ -66,7 +247,7 @@ function getOverallStats() {
 }
 
 function ensureCurriculumMaterials() {
-  const materialMap = window.DEFAULT_CURRICULUM_MATERIALS || {};
+  const materialMap = unlockedContent.curriculumMaterials || {};
   let changed = false;
 
   state.phases.forEach((phase) => {
@@ -80,8 +261,8 @@ function ensureCurriculumMaterials() {
 }
 
 function ensureDetailedGuides() {
-  const taskGuides = window.DEFAULT_TASK_GUIDES || {};
-  const projectGuides = window.DEFAULT_PROJECT_GUIDES || {};
+  const taskGuides = unlockedContent.taskGuides || {};
+  const projectGuides = unlockedContent.projectGuides || {};
   let changed = false;
 
   state.phases.forEach((phase) => {
@@ -349,7 +530,7 @@ function loadState() {
     }
   }
 
-  state = clone(window.DEFAULT_JOURNEY_PROGRESS);
+  state = clone(unlockedContent.defaultProgress);
   ensureStateDetails();
   render();
   saveToStorage();
@@ -385,11 +566,16 @@ function resetStarterData() {
     return;
   }
 
-  state = clone(window.DEFAULT_JOURNEY_PROGRESS);
+  state = clone(unlockedContent.defaultProgress);
   ensureStateDetails();
   render();
   saveToStorage();
 }
+
+elements.unlockForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  unlockWithPassphrase(elements.unlockPassphrase.value);
+});
 
 elements.weeklyNotes.addEventListener("input", (event) => {
   state.notes = event.target.value;
@@ -412,6 +598,8 @@ elements.importInput.addEventListener("change", async (event) => {
   }
 });
 
+elements.lockBtn.addEventListener("click", lockThisBrowser);
+
 elements.reloadBtn.addEventListener("click", resetStarterData);
 
 elements.guideCloseBtn.addEventListener("click", closeGuide);
@@ -428,4 +616,4 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-loadState();
+initializeAccessGate();

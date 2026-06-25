@@ -8,7 +8,23 @@
     <link rel="stylesheet" href="styles.css">
   </head>
   <body>
-    <div id="app" class="app-shell">
+    <section id="unlockGate" class="unlock-gate" aria-labelledby="unlockTitle">
+      <form id="unlockForm" class="unlock-panel">
+        <div class="brand-mark">AI</div>
+        <div>
+          <h1 id="unlockTitle">Open Journey Tracker</h1>
+          <p>Enter your passphrase to decrypt this static roadmap in your browser.</p>
+        </div>
+        <label class="unlock-field">
+          <span>Passphrase</span>
+          <input id="unlockPassphrase" type="password" autocomplete="current-password" required>
+        </label>
+        <button id="unlockBtn" class="primary-button" type="submit">Unlock</button>
+        <p id="unlockStatus" class="unlock-status" role="status">Encrypted static content is locked on this browser.</p>
+      </form>
+    </section>
+
+    <div id="app" class="app-shell" hidden>
       <aside class="sidebar" aria-label="Roadmap phases">
         <div class="brand">
           <div class="brand-mark">AI</div>
@@ -37,6 +53,7 @@
               <span aria-hidden="true">&uarr;</span>
               <input id="importInput" type="file" accept="application/json">
             </label>
+            <button id="lockBtn" class="secondary-button">Lock this browser</button>
             <button id="reloadBtn" class="secondary-button">Reset Starter Data</button>
           </div>
         </header>
@@ -136,9 +153,7 @@
       </section>
     </div>
 
-    <script src="default-progress.js"></script>
-    <script src="curriculum-materials.js"></script>
-    <script src="guide-details.js"></script>
+    <script src="encrypted-payload.js"></script>
     <script src="app.js"></script>
   </body>
 </html>
